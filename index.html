@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Biblioteca</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+
+<script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+
+<style>
+body{margin:0;overflow:hidden;background:black;font-family:Arial}
+
+/* MENU */
+#menu{
+  position:fixed;inset:0;background:#0b0b0b;
+  display:flex;flex-direction:column;
+  justify-content:center;align-items:center;
+  color:white;gap:10px;z-index:20;
+}
+button{padding:10px 18px;border:none;border-radius:8px;background:#444;color:white}
+
+/* HUD */
+#hud{
+  position:fixed;top:15px;left:15px;
+  color:white;font-size:18px;z-index:5;
+}
+
+/* CONTROLES */
+#ui{
+  position:fixed;bottom:20px;left:20px;
+  display:none;gap:20px;z-index:5;
+}
+#move{
+  width:100px;height:100px;
+  background:rgba(255,255,255,0.2);
+  border-radius:50%;
+  touch-action:none;
+}
+#look{
+  position:fixed;right:0;top:0;
+  width:60%;height:100%;
+  touch-action:none;
+}
+
+/* CONVITE */
+#invite{
+  position:fixed;top:40%;left:50%;
+  transform:translateX(-50%);
+  background:#222;padding:20px;
+  border-radius:10px;color:white;
+  display:none;z-index:30;
+}
+
+/* VITÓRIA */
+#win{
+  position:fixed;inset:0;
+  background:black;color:white;
+  display:none;justify-content:center;
+  align-items:center;flex-direction:column;
+  z-index:50;
+}
+</style>
+</head>
+<body>
+
+<!-- MENU -->
+<div id="menu">
+  <h2>Biblioteca</h2>
+  <select id="playerId">
+    <option>Yu</option>
+    <option>Tu</option>
+    <option>Nu</option>
+    <option>Gu</option>
+  </select>
+  <button onclick="start()">Entrar</button>
+
+  <h3>Convidar</h3>
+  <button onclick="invite('Yu')">Yu</button>
+  <button onclick="invite('Tu')">Tu</button>
+  <button onclick="invite('Nu')">Nu</button>
+  <button onclick="invite('Gu')">Gu</button>
+</div>
+
+<div id="invite">
+  <p id="inviteText"></p>
+  <button onclick="accept()">Aceitar</button>
+  <button onclick="reject()">Recusar</button>
+</div>
+
+<div id="hud">📚 0 / 6</div>
+
+<div id="ui">
+  <div id="move"></div>
+</div>
+<div id="look"></div>
+
+<div id="win">
+  <h1>📚 VOCÊ ESCAPOU!</h1>
+  <p>Todos os livros foram entregues.</p>
+</div>
+
+<script>
+// ===== MULTIPLAYER =====
+let peer, meuId;
+let conexoes=[], pending=null;
+let jogadores={};
+
+function start(){
+  meuId=document.getElementById("playerId").value;
+  document.getElementById("menu").remove();
+  document.getElementById("ui").style.display="flex";
+
+  peer=new Peer(meuId);
+
+  peer.on("connection",c=>{
+    pending=c;
+    document.getElementById("inviteText").innerText=
+      "Convite de "+c.peer;
+    document.getElementById("invite").style.display="block";
+    c.on("data",d=>sync(d));
+  });
+
+  init3D();
+}
+
+function invite(id){
+  if(id===meuId)return;
+  const c=peer.connect(id);
+  conexoes.push(c);
+}
+
+function accept(){
+  conexoes.push(pending);
+  document.getElementById("invite").style.display="none";
+}
+
+function reject(){
+  pending.close();
+  document.getElementById("invite").style.display="none";
+}
+
+// ===== THREE =====
+let scene,camera,renderer;
+let player={x:0,z:0,yaw:0,pitch:0};
+let livros=[], coletados=0;
+let porta;
+
+function init3D(){
+  scene=new THREE.Scene();
+  scene.background=new THREE.Color(0x0f0f0f);
+
+  camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,1000);
+  camera.position.y=1.6;
+
+  renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setSize(innerWidth,innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  scene.add(new THREE.AmbientLight(0xffffff,0.4));
+  const light=new THREE.PointLight(0xffffff,1);
+  light.position.set(0,5,0);scene.add(light);
+
+  const floor=new THREE.Mesh(
+    new THREE.PlaneGeometry(30,30),
+    new THREE.MeshStandardMaterial({color:0x333333})
+  );
+  floor.rotation.x=-Math.PI/2;scene.add(floor);
+
+  for(let i=-10;i<=10;i+=4){
+    shelf(i,-5);shelf(i,5);
+  }
+
+  spawnBook(-4,-2);spawnBook(3,-3);
+  spawnBook(6,2);spawnBook(-6,4);
+  spawnBook(1,5);spawnBook(-2,1);
+
+  porta=new THREE.Mesh(
+    new THREE.BoxGeometry(2,3,0.2),
+    new THREE.MeshStandardMaterial({color:0x552200})
+  );
+  porta.position.set(0,1.5,-14);
+  scene.add(porta);
+
+  jogadores[meuId]=playerMesh();
+  scene.add(jogadores[meuId]);
+
+  controls();
+  loop();
+}
+
+function shelf(x,z){
+  const s=new THREE.Mesh(
+    new THREE.BoxGeometry(0.6,2.2,4),
+    new THREE.MeshStandardMaterial({color:0x5a3a1a})
+  );
+  s.position.set(x,1.1,z);scene.add(s);
+}
+
+function spawnBook(x,z){
+  const b=new THREE.Mesh(
+    new THREE.BoxGeometry(0.3,0.4,0.1),
+    new THREE.MeshStandardMaterial({color:0xffd966})
+  );
+  b.position.set(x,0.3,z);
+  b.userData.take=false;
+  scene.add(b);livros.push(b);
+}
+
+function playerMesh(){
+  const m=new THREE.Mesh(
+    new THREE.BoxGeometry(0.6,1.7,0.6),
+    new THREE.MeshStandardMaterial({color:Math.random()*0xffffff})
+  );
+  m.position.y=0.85;return m;
+}
+
+// ===== CONTROLES =====
+let mv=0;
+move.addEventListener("touchmove",e=>{
+  const t=e.touches[0],r=move.getBoundingClientRect();
+  mv=(t.clientY-r.top-50)/50;
+});
+move.addEventListener("touchend",()=>mv=0);
+
+look.addEventListener("touchmove",e=>{
+  const t=e.touches[0];
+  player.yaw-=t.movementX*0.002;
+  player.pitch-=t.movementY*0.002;
+  player.pitch=Math.max(-1.2,Math.min(1.2,player.pitch));
+});
+
+window.addEventListener("click",()=>{
+  livros.forEach(b=>{
+    if(!b.userData.take &&
+      b.position.distanceTo(camera.position)<1.5){
+      b.userData.take=true;
+      scene.remove(b);
+      coletados++;
+    }
+  });
+});
+
+// ===== LOOP =====
+function loop(){
+  requestAnimationFrame(loop);
+
+  player.x+=Math.sin(player.yaw)*-mv*0.08;
+  player.z+=Math.cos(player.yaw)*-mv*0.08;
+
+  camera.position.set(player.x,1.6,player.z);
+  camera.rotation.set(player.pitch,player.yaw,0);
+
+  jogadores[meuId].position.set(player.x,0.85,player.z);
+  jogadores[meuId].rotation.y=player.yaw;
+
+  document.getElementById("hud").innerText=
+    `📚 ${coletados} / 6`;
+
+  if(coletados===6 &&
+     porta.position.distanceTo(camera.position)<2){
+    document.getElementById("win").style.display="flex";
+  }
+
+  conexoes.forEach(c=>c.send({id:meuId,p:player}));
+  renderer.render(scene,camera);
+}
+
+function sync(d){
+  if(!jogadores[d.id]){
+    jogadores[d.id]=playerMesh();
+    scene.add(jogadores[d.id]);
+  }
+  jogadores[d.id].position.set(d.p.x,0.85,d.p.z);
+  jogadores[d.id].rotation.y=d.p.yaw;
+}
+</script>
+</body>
+                </html>
